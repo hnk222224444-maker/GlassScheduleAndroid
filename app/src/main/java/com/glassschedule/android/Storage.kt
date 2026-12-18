@@ -19,6 +19,7 @@ object Storage {
     private const val PREFS = "glass_schedule_prefs"
     private const val KEY_SCHEDULE = "schedule_json"
     private const val BG_FILE = "blurred_bg.jpg"
+    private const val RAW_BG_FILE = "raw_bg.jpg"
 
     fun loadSchedule(context: Context): ScheduleData {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -48,6 +49,10 @@ object Storage {
             glowLevel = GlowLevel.fromKey(p.getString("glowLevel", "medium")),
             cornerRadiusDp = p.getInt("cornerRadiusDp", 24),
             bgDimAlpha = p.getInt("bgDimAlpha", 125),
+            bgBlurLevel = p.getInt("bgBlurLevel", 14),
+            minimalWidget = p.getBoolean("minimalWidget", false),
+            exactTimerFormat = p.getBoolean("exactTimerFormat", true),
+            bellAlertMinutes = p.getInt("bellAlertMinutes", 3),
             onlyBefore15 = p.getBoolean("onlyBefore15", false),
             widgetDayOffset = p.getInt("widgetDayOffset", 0),
             widgetShowFull = p.getBoolean("widgetShowFull", false),
@@ -66,6 +71,10 @@ object Storage {
             .putString("glowLevel", cfg.glowLevel.key)
             .putInt("cornerRadiusDp", cfg.cornerRadiusDp)
             .putInt("bgDimAlpha", cfg.bgDimAlpha)
+            .putInt("bgBlurLevel", cfg.bgBlurLevel)
+            .putBoolean("minimalWidget", cfg.minimalWidget)
+            .putBoolean("exactTimerFormat", cfg.exactTimerFormat)
+            .putInt("bellAlertMinutes", cfg.bellAlertMinutes)
             .putBoolean("onlyBefore15", cfg.onlyBefore15)
             .putInt("widgetDayOffset", cfg.widgetDayOffset)
             .putBoolean("widgetShowFull", cfg.widgetShowFull)
@@ -84,7 +93,7 @@ object Storage {
         val targetW = 720
         val targetH = 340
 
-        // 1. Center-crop to 720x340
+        // 1. Center-crop to 720x340 and save raw cropped version for live re-blurring
         val cropped = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         val c1 = Canvas(cropped)
         val scale = maxOf(targetW.toFloat() / source.width, targetH.toFloat() / source.height)
@@ -94,33 +103,58 @@ object Storage {
         val top = (source.height - sh) / 2
         c1.drawBitmap(source, Rect(left, top, left + sw, top + sh), Rect(0, 0, targetW, targetH), Paint(Paint.FILTER_BITMAP_FLAG))
 
-        // 2. Быстрое мягкое размытие (downscale -> smooth upscale, работает на любом Android с 0% лагов)
-        val tiny = Bitmap.createScaledBitmap(cropped, 54, 26, true)
-        val blurred = Bitmap.createScaledBitmap(tiny, targetW, targetH, true)
-        tiny.recycle()
+        FileOutputStream(File(context.filesDir, RAW_BG_FILE)).use { out ->
+            cropped.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        }
         cropped.recycle()
 
-        // 3. Тёмный градиент поверх для чёткой читаемости белого текста
-        val c2 = Canvas(blurred)
+        reprocessBackground(context)
+    }
+
+    fun reprocessBackground(context: Context) {
+        val rawFile = File(context.filesDir, RAW_BG_FILE)
+        if (!rawFile.exists()) return
+        val cropped = BitmapFactory.decodeFile(rawFile.absolutePath) ?: return
+        val cfg = loadConfig(context)
+        val targetW = cropped.width
+        val targetH = cropped.height
+
+        // Уровень размытия 0..24: чем выше, тем мягче
+        val blur = cfg.bgBlurLevel.coerceIn(0, 24)
+        val processed = if (blur == 0) {
+            cropped.copy(Bitmap.Config.ARGB_8888, true)
+        } else {
+            val div = 2f + blur * 0.7f
+            val tinyW = (targetW / div).toInt().coerceAtLeast(24)
+            val tinyH = (targetH / div).toInt().coerceAtLeast(12)
+            val tiny = Bitmap.createScaledBitmap(cropped, tinyW, tinyH, true)
+            val up = Bitmap.createScaledBitmap(tiny, targetW, targetH, true)
+            tiny.recycle()
+            up
+        }
+        cropped.recycle()
+
+        val dim = cfg.bgDimAlpha.coerceIn(30, 210)
+        val c2 = Canvas(processed)
         val overlayPaint = Paint()
         overlayPaint.shader = LinearGradient(
             0f, 0f, targetW.toFloat(), targetH.toFloat(),
-            Color.argb(110, 0, 0, 0),
-            Color.argb(150, 0, 0, 0),
+            Color.argb(dim, 0, 0, 0),
+            Color.argb((dim + 35).coerceAtMost(230), 0, 0, 0),
             Shader.TileMode.CLAMP
         )
         c2.drawRect(0f, 0f, targetW.toFloat(), targetH.toFloat(), overlayPaint)
 
-        val f = File(context.filesDir, BG_FILE)
-        FileOutputStream(f).use { out ->
-            blurred.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        FileOutputStream(File(context.filesDir, BG_FILE)).use { out ->
+            processed.compress(Bitmap.CompressFormat.JPEG, 88, out)
         }
-        blurred.recycle()
+        processed.recycle()
         refreshAll(context)
     }
 
     fun deleteBackground(context: Context) {
         File(context.filesDir, BG_FILE).delete()
+        File(context.filesDir, RAW_BG_FILE).delete()
         refreshAll(context)
     }
 
@@ -134,5 +168,6 @@ object Storage {
         if (cfg.aodEnabled) {
             AodNotificationHelper.showOrUpdate(context)
         }
+        BellAlertScheduler.scheduleNext(context)
     }
 }

@@ -105,8 +105,6 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             }
             if (bgPhoto != null) {
                 canvas.drawBitmap(bgPhoto, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
-                val dim = Paint().apply { color = Color.argb((cfg.bgDimAlpha - 65).coerceIn(0, 150), 0, 0, 0) }
-                canvas.drawRect(rect, dim)
             } else if (cfg.style == "clear") {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG)
                 p.shader = LinearGradient(
@@ -265,6 +263,10 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                     rv.setTextViewText(R.id.ring_list_future, future)
                 }
 
+                val navVis = if (cfg.minimalWidget) View.GONE else View.VISIBLE
+                rv.setViewVisibility(R.id.ring_btn_prev, navVis)
+                rv.setViewVisibility(R.id.ring_btn_next, navVis)
+
                 rv.setOnClickPendingIntent(R.id.ring_left_area, openAppIntent(context))
                 rv.setOnClickPendingIntent(R.id.ring_right_list, actionPendingIntent(context, ACTION_TOGGLE_FULL, 20))
                 rv.setOnClickPendingIntent(R.id.ring_btn_prev, actionPendingIntent(context, ACTION_PREV_DAY, 21))
@@ -319,7 +321,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 rv.setTextViewText(R.id.tv_time, state.timeDisplay)
 
                 val targetMs = state.targetEpochMs
-                if (targetMs != null && targetMs > System.currentTimeMillis()) {
+                if (cfg.exactTimerFormat && targetMs != null && targetMs > System.currentTimeMillis()) {
                     val delta = targetMs - System.currentTimeMillis()
                     rv.setViewVisibility(R.id.tv_countdown_prefix, View.VISIBLE)
                     rv.setViewVisibility(R.id.chrono_timer, View.VISIBLE)
@@ -374,6 +376,12 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 rv.setTextViewText(R.id.tv_subject, "Нет уроков")
                 rv.setTextViewText(R.id.tv_time, "Открой приложение")
             }
+
+            // Скрытие кнопок на виджете (чистый минимализм)
+            val btnVis = if (cfg.minimalWidget) View.GONE else View.VISIBLE
+            rv.setViewVisibility(R.id.btn_color, btnVis)
+            rv.setViewVisibility(R.id.btn_prev, btnVis)
+            rv.setViewVisibility(R.id.btn_next, btnVis)
 
             // Интерактивные кнопки прямо на виджете
             rv.setOnClickPendingIntent(R.id.left_tap_area, openAppIntent(context))

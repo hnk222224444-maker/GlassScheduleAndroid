@@ -194,7 +194,11 @@ data class AppConfig(
     var accent: AccentPreset = AccentPreset.RED,
     var glowLevel: GlowLevel = GlowLevel.MEDIUM,
     var cornerRadiusDp: Int = 24,
-    var bgDimAlpha: Int = 125, // 60..200
+    var bgDimAlpha: Int = 125, // 40..210
+    var bgBlurLevel: Int = 14, // 0..24 (0=без размытия, 24=сильное)
+    var minimalWidget: Boolean = false, // true = скрывает ‹ › ✨ на виджете
+    var exactTimerFormat: Boolean = true, // true = 12:04 (Chronometer), false = "12 мин"
+    var bellAlertMinutes: Int = 3, // 0 = выкл, 3 или 5 мин до звонка
     var onlyBefore15: Boolean = false,
     var widgetDayOffset: Int = 0,
     var widgetShowFull: Boolean = false,
@@ -208,6 +212,10 @@ data class AppConfig(
         obj.put("glowLevel", glowLevel.key)
         obj.put("cornerRadius", cornerRadiusDp)
         obj.put("dimStrength", bgDimAlpha)
+        obj.put("blurLevel", bgBlurLevel)
+        obj.put("minimalWidget", minimalWidget)
+        obj.put("exactTimer", exactTimerFormat)
+        obj.put("bellAlertMinutes", bellAlertMinutes)
         obj.put("onlyBefore15", onlyBefore15)
         return obj.toString(2)
     }
@@ -222,8 +230,12 @@ data class AppConfig(
             }
             if (obj.has("accentColor")) accent = AccentPreset.fromKey(obj.optString("accentColor"))
             if (obj.has("glowLevel")) glowLevel = GlowLevel.fromKey(obj.optString("glowLevel"))
-            if (obj.has("cornerRadius")) cornerRadiusDp = obj.optInt("cornerRadius", 24).coerceIn(10, 34)
+            if (obj.has("cornerRadius")) cornerRadiusDp = obj.optInt("cornerRadius", 24).coerceIn(14, 30)
             if (obj.has("dimStrength")) bgDimAlpha = obj.optInt("dimStrength", 125).coerceIn(40, 210)
+            if (obj.has("blurLevel")) bgBlurLevel = obj.optInt("blurLevel", 14).coerceIn(0, 24)
+            if (obj.has("minimalWidget")) minimalWidget = obj.optBoolean("minimalWidget")
+            if (obj.has("exactTimer")) exactTimerFormat = obj.optBoolean("exactTimer")
+            if (obj.has("bellAlertMinutes")) bellAlertMinutes = obj.optInt("bellAlertMinutes", 3).coerceIn(0, 10)
             if (obj.has("onlyBefore15")) onlyBefore15 = obj.optBoolean("onlyBefore15")
             true
         } catch (_: Exception) {
@@ -399,7 +411,8 @@ object ScheduleEngine {
 
             if (nowMin < start) {
                 val minsLeft = start - nowMin
-                val isSoon = minsLeft <= 3
+                val soonThreshold = if (config.bellAlertMinutes > 0) config.bellAlertMinutes else 3
+                val isSoon = minsLeft <= soonThreshold
                 if (i > 0) {
                     val prev = todayLessons[i - 1]
                     val prevEnd = toMinutes(prev.end) ?: start
