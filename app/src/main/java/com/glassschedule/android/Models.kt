@@ -175,18 +175,62 @@ enum class GlowLevel(val key: String, val title: String, val radius: Float, val 
     }
 }
 
+enum class WidgetTemplate(val key: String, val title: String, val subtitle: String) {
+    GLASS("glass", "Liquid Glass", "Крупное время, точки дня и карточка «Потом»"),
+    RING("ring", "Ring Timer", "Кольцо-таймер до звонка и список уроков справа"),
+    PHOTO("photo_aesthetic", "Photo Aesthetic", "Размытое фото, крупная дата и минимализм");
+
+    companion object {
+        fun fromKey(k: String?): WidgetTemplate = entries.firstOrNull { it.key == k } ?: GLASS
+    }
+}
+
 data class AppConfig(
     var apiKey: String = "",
     var userName: String = "",
     var userClass: String = "",
+    var template: WidgetTemplate = WidgetTemplate.GLASS,
     var style: String = "dark", // "photo" | "dark" | "clear"
     var accent: AccentPreset = AccentPreset.RED,
     var glowLevel: GlowLevel = GlowLevel.MEDIUM,
+    var cornerRadiusDp: Int = 24,
+    var bgDimAlpha: Int = 125, // 60..200
     var onlyBefore15: Boolean = false,
     var widgetDayOffset: Int = 0,
     var widgetShowFull: Boolean = false,
     var aodEnabled: Boolean = false
-)
+) {
+    fun toEditableCodeJson(): String {
+        val obj = JSONObject()
+        obj.put("template", template.key)
+        obj.put("background", style)
+        obj.put("accentColor", accent.key)
+        obj.put("glowLevel", glowLevel.key)
+        obj.put("cornerRadius", cornerRadiusDp)
+        obj.put("dimStrength", bgDimAlpha)
+        obj.put("onlyBefore15", onlyBefore15)
+        return obj.toString(2)
+    }
+
+    fun applyEditableCodeJson(raw: String): Boolean {
+        return try {
+            val obj = JSONObject(raw.trim())
+            if (obj.has("template")) template = WidgetTemplate.fromKey(obj.optString("template"))
+            if (obj.has("background")) {
+                val b = obj.optString("background")
+                if (b in listOf("photo", "dark", "clear")) style = b
+            }
+            if (obj.has("accentColor")) accent = AccentPreset.fromKey(obj.optString("accentColor"))
+            if (obj.has("glowLevel")) glowLevel = GlowLevel.fromKey(obj.optString("glowLevel"))
+            if (obj.has("cornerRadius")) cornerRadiusDp = obj.optInt("cornerRadius", 24).coerceIn(10, 34)
+            if (obj.has("dimStrength")) bgDimAlpha = obj.optInt("dimStrength", 125).coerceIn(40, 210)
+            if (obj.has("onlyBefore15")) onlyBefore15 = obj.optBoolean("onlyBefore15")
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
 
 data class WidgetState(
     val header: String,
@@ -418,15 +462,18 @@ object ScheduleEngine {
         return null
     }
 
-    // Код обмена GLASS1:... (Дизайн + Расписание без личного API-ключа)
+    // Код обмена GLASS1:... (Дизайн + Шаблон + Расписание без личного API-ключа)
     fun encodeShareCode(author: String, schedule: ScheduleData?, config: AppConfig, includeDesign: Boolean): String {
         val obj = JSONObject()
         obj.put("author", author.ifBlank { "Друг" })
         if (schedule != null) obj.put("schedule", schedule.toJson())
         if (includeDesign) {
+            obj.put("template", config.template.key)
             obj.put("style", config.style)
             obj.put("accent", config.accent.key)
             obj.put("glow", config.glowLevel.key)
+            obj.put("cornerRadius", config.cornerRadiusDp)
+            obj.put("dimStrength", config.bgDimAlpha)
             obj.put("onlyBefore15", config.onlyBefore15)
         }
         val bytes = obj.toString().toByteArray(Charsets.UTF_8)

@@ -93,13 +93,20 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             val h = 340
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
+            val radiusPx = (cfg.cornerRadiusDp.coerceIn(10, 34) * 1.9f)
             val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
-            val clipPath = Path().apply { addRoundRect(rect, 46f, 46f, Path.Direction.CW) }
+            val clipPath = Path().apply { addRoundRect(rect, radiusPx, radiusPx, Path.Direction.CW) }
             canvas.clipPath(clipPath)
 
-            val bgPhoto = if (cfg.style == "photo") Storage.loadBackgroundBitmap(context) else null
+            val bgPhoto = if (cfg.style == "photo" || cfg.template == WidgetTemplate.PHOTO) {
+                Storage.loadBackgroundBitmap(context)
+            } else {
+                null
+            }
             if (bgPhoto != null) {
                 canvas.drawBitmap(bgPhoto, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+                val dim = Paint().apply { color = Color.argb((cfg.bgDimAlpha - 65).coerceIn(0, 150), 0, 0, 0) }
+                canvas.drawRect(rect, dim)
             } else if (cfg.style == "clear") {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG)
                 p.shader = LinearGradient(
@@ -113,8 +120,8 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG)
                 p.shader = LinearGradient(
                     0f, 0f, w.toFloat(), h.toFloat(),
-                    Color.parseColor("#24222E"),
-                    Color.parseColor("#121118"),
+                    Color.parseColor("#1C1C22"),
+                    Color.parseColor("#0D0D11"),
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(rect, p)
@@ -122,7 +129,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
             // Мягкое аппаратное Glow-свечение без лагов и расхода АКБ
             if (cfg.glowLevel != GlowLevel.OFF && cfg.accent != AccentPreset.WHITE) {
-                val glowAlpha = (cfg.glowLevel.alpha * 0.35f).toInt().coerceIn(20, 95)
+                val glowAlpha = (cfg.glowLevel.alpha * 0.34f).toInt().coerceIn(20, 92)
                 val accent = cfg.accent.colorInt
                 val glowColor = Color.argb(glowAlpha, Color.red(accent), Color.green(accent), Color.blue(accent))
                 val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -133,14 +140,49 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 canvas.drawRect(rect, glowPaint)
             }
 
-            // Тонкая стеклянная обводка
+            // Тонкая стеклянная обводка в стиле Apple
             val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 3f
-                color = Color.argb(72, 255, 255, 255)
+                strokeWidth = 2.5f
+                color = Color.argb(66, 255, 255, 255)
             }
-            canvas.drawRoundRect(RectF(1.5f, 1.5f, w - 1.5f, h - 1.5f), 45f, 45f, border)
+            canvas.drawRoundRect(RectF(1.25f, 1.25f, w - 1.25f, h - 1.25f), radiusPx - 1f, radiusPx - 1f, border)
             return out
+        }
+
+        internal fun renderRingProgressBitmap(minutesLeft: Int, totalMinutes: Int, accentColor: Int): Bitmap {
+            val size = 140
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val stroke = 12f
+            val rect = RectF(stroke, stroke, size - stroke, size - stroke)
+
+            val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = stroke
+                color = Color.argb(55, 255, 255, 255)
+            }
+            c.drawArc(rect, 0f, 360f, false, track)
+
+            val ratio = (minutesLeft.toFloat() / totalMinutes.coerceAtLeast(1).toFloat()).coerceIn(0.05f, 1f)
+            val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = stroke
+                strokeCap = Paint.Cap.ROUND
+                color = accentColor
+            }
+            c.drawArc(rect, -90f, 360f * ratio, false, arc)
+
+            val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 46f
+                isFakeBoldText = true
+                textAlign = Paint.Align.CENTER
+            }
+            val label = if (minutesLeft > 99) "99+" else minutesLeft.coerceAtLeast(0).toString()
+            val y = size / 2f - (txt.descent() + txt.ascent()) / 2f
+            c.drawText(label, size / 2f, y, txt)
+            return bmp
         }
 
         fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
@@ -180,6 +222,79 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 rv.setOnClickPendingIntent(R.id.btn_toggle_15, actionPendingIntent(context, ACTION_TOGGLE_15, 11))
                 rv.setOnClickPendingIntent(R.id.btn_prev_full, actionPendingIntent(context, ACTION_PREV_DAY, 12))
                 rv.setOnClickPendingIntent(R.id.btn_next_full, actionPendingIntent(context, ACTION_NEXT_DAY, 13))
+                manager.updateAppWidget(widgetId, rv)
+                return
+            }
+
+            // Шаблон 2: Ring Timer (стиль из TikTok-видео с кольцом-таймером и списком уроков)
+            if (cfg.template == WidgetTemplate.RING) {
+                val rv = RemoteViews(context.packageName, R.layout.widget_schedule_ring)
+                rv.setImageViewBitmap(R.id.ring_bg, bgBmp)
+
+                val targetCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, cfg.widgetDayOffset) }
+                val dayLessons = ScheduleEngine.sortedLessons(schedule, ScheduleEngine.weekdayNum(targetCal), cfg.onlyBefore15)
+
+                if (state != null) {
+                    rv.setTextViewText(R.id.ring_room, if (state.lesson.room.isNotBlank()) "каб. ${state.lesson.room}" else "")
+                    rv.setTextViewText(R.id.ring_lesson_num, if (state.isBreak) state.header else "УРОК ${state.activeIndex + 1}")
+                    rv.setTextColor(R.id.ring_lesson_num, accentColor)
+                    rv.setTextViewText(R.id.ring_subject, state.lesson.subject)
+
+                    val minsLeft = state.targetEpochMs?.let { ((it - System.currentTimeMillis()) / 60000L).toInt().coerceAtLeast(0) } ?: 45
+                    rv.setImageViewBitmap(R.id.ring_progress_img, renderRingProgressBitmap(minsLeft, 45, accentColor))
+
+                    val next = state.upcoming.firstOrNull()
+                    rv.setTextViewText(
+                        R.id.ring_next_text,
+                        if (next != null) "${next.subject}${if (next.room.isNotBlank()) " (${next.room})" else ""}" else "Конец дня"
+                    )
+
+                    val past = dayLessons.take(state.activeIndex).mapIndexed { i, l ->
+                        "${i + 1}. ${l.subject}${if (l.room.isNotBlank()) " (${l.room})" else ""}"
+                    }.joinToString("\n")
+                    val curr = dayLessons.getOrNull(state.activeIndex)?.let { l ->
+                        "${state.activeIndex + 1}. ${l.subject}${if (l.room.isNotBlank()) " (${l.room})" else ""}"
+                    } ?: ""
+                    val future = dayLessons.drop(state.activeIndex + 1).mapIndexed { i, l ->
+                        "${state.activeIndex + 2 + i}. ${l.subject}${if (l.room.isNotBlank()) " (${l.room})" else ""}"
+                    }.joinToString("\n")
+
+                    rv.setTextViewText(R.id.ring_list_past, past)
+                    rv.setTextViewText(R.id.ring_list_current, curr)
+                    rv.setTextColor(R.id.ring_list_current, accentColor)
+                    rv.setTextViewText(R.id.ring_list_future, future)
+                }
+
+                rv.setOnClickPendingIntent(R.id.ring_left_area, openAppIntent(context))
+                rv.setOnClickPendingIntent(R.id.ring_right_list, actionPendingIntent(context, ACTION_TOGGLE_FULL, 20))
+                rv.setOnClickPendingIntent(R.id.ring_btn_prev, actionPendingIntent(context, ACTION_PREV_DAY, 21))
+                rv.setOnClickPendingIntent(R.id.ring_btn_next, actionPendingIntent(context, ACTION_NEXT_DAY, 22))
+                manager.updateAppWidget(widgetId, rv)
+                return
+            }
+
+            // Шаблон 3: Photo Aesthetic (крупный день недели и дата + размытое фото + строка урока)
+            if (cfg.template == WidgetTemplate.PHOTO) {
+                val rv = RemoteViews(context.packageName, R.layout.widget_schedule_photo)
+                rv.setImageViewBitmap(R.id.photo_bg, bgBmp)
+
+                val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, cfg.widgetDayOffset) }
+                val wd = ScheduleEngine.weekdayNum(cal)
+                val fullMonths = listOf("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
+                rv.setTextViewText(R.id.photo_weekday, ScheduleEngine.dayNames[wd] ?: "ДЕНЬ")
+                rv.setTextViewText(R.id.photo_date, "${cal.get(Calendar.DAY_OF_MONTH)} ${fullMonths[cal.get(Calendar.MONTH).coerceIn(0, 11)]}")
+
+                if (state != null) {
+                    rv.setTextViewText(R.id.photo_status, state.header)
+                    rv.setTextColor(R.id.photo_status, accentColor)
+                    val room = if (state.lesson.room.isNotBlank()) " · каб. ${state.lesson.room}" else ""
+                    rv.setTextViewText(R.id.photo_lesson, "${state.lesson.subject}$room")
+                    rv.setTextViewText(R.id.photo_time, state.timeDisplay)
+                    rv.setTextColor(R.id.photo_time, accentColor)
+                }
+
+                rv.setOnClickPendingIntent(R.id.photo_tap_area, openAppIntent(context))
+                rv.setOnClickPendingIntent(R.id.photo_btn_full, actionPendingIntent(context, ACTION_TOGGLE_FULL, 30))
                 manager.updateAppWidget(widgetId, rv)
                 return
             }

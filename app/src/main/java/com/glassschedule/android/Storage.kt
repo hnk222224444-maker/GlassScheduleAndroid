@@ -42,9 +42,12 @@ object Storage {
             apiKey = p.getString("apiKey", "") ?: "",
             userName = p.getString("userName", "") ?: "",
             userClass = p.getString("userClass", "") ?: "",
+            template = WidgetTemplate.fromKey(p.getString("template", "glass")),
             style = p.getString("style", "dark") ?: "dark",
             accent = AccentPreset.fromKey(p.getString("accent", "red")),
             glowLevel = GlowLevel.fromKey(p.getString("glowLevel", "medium")),
+            cornerRadiusDp = p.getInt("cornerRadiusDp", 24),
+            bgDimAlpha = p.getInt("bgDimAlpha", 125),
             onlyBefore15 = p.getBoolean("onlyBefore15", false),
             widgetDayOffset = p.getInt("widgetDayOffset", 0),
             widgetShowFull = p.getBoolean("widgetShowFull", false),
@@ -57,9 +60,12 @@ object Storage {
             .putString("apiKey", cfg.apiKey)
             .putString("userName", cfg.userName)
             .putString("userClass", cfg.userClass)
+            .putString("template", cfg.template.key)
             .putString("style", cfg.style)
             .putString("accent", cfg.accent.key)
             .putString("glowLevel", cfg.glowLevel.key)
+            .putInt("cornerRadiusDp", cfg.cornerRadiusDp)
+            .putInt("bgDimAlpha", cfg.bgDimAlpha)
             .putBoolean("onlyBefore15", cfg.onlyBefore15)
             .putInt("widgetDayOffset", cfg.widgetDayOffset)
             .putBoolean("widgetShowFull", cfg.widgetShowFull)
