@@ -178,7 +178,9 @@ enum class GlowLevel(val key: String, val title: String, val radius: Float, val 
 enum class WidgetTemplate(val key: String, val title: String, val subtitle: String) {
     GLASS("glass", "Liquid Glass", "Крупное время, точки дня и карточка «Потом»"),
     RING("ring", "Ring Timer", "Кольцо-таймер до звонка и список уроков справа"),
-    PHOTO("photo_aesthetic", "Photo Aesthetic", "Размытое фото, крупная дата и минимализм");
+    PHOTO("photo_aesthetic", "Photo Aesthetic", "Размытое фото, крупная дата и минимализм"),
+    MINIMAL("minimal", "StandBy Focus", "Гигантское время, прогресс-бар и ничего лишнего"),
+    SPLIT("split", "Весь день", "Все уроки дня в 2 колонки сразу на рабочем столе");
 
     companion object {
         fun fromKey(k: String?): WidgetTemplate = entries.firstOrNull { it.key == k } ?: GLASS

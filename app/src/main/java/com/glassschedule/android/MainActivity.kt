@@ -340,6 +340,92 @@ class MainActivity : AppCompatActivity() {
             return frame
         }
 
+        if (cfg.template == WidgetTemplate.MINIMAL && state != null) {
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            top.addView(TextView(this).apply {
+                text = state.header; textSize = 10.5f; setTextColor(accent); setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (state.lesson.room.isNotBlank()) {
+                top.addView(TextView(this).apply {
+                    text = "каб. ${state.lesson.room}"; textSize = 10f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+                    background = roundedBg(Color.parseColor("#2AFFFFFF"), 99f)
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                })
+            }
+            inner.addView(top)
+            inner.addView(TextView(this).apply {
+                text = state.lesson.subject.uppercase(); textSize = 13.5f; gravity = Gravity.CENTER; maxLines = 1
+                setTextColor(Color.parseColor("#E6FFFFFF")); setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+            })
+            inner.addView(TextView(this).apply {
+                text = state.timeDisplay; textSize = 30f; gravity = Gravity.CENTER; maxLines = 1
+                setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+            })
+            inner.addView(ImageView(this).apply {
+                setImageBitmap(ScheduleWidgetProvider.renderProgressBarBitmap(0.62f, accent))
+                scaleType = ImageView.ScaleType.FIT_XY
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(7)).apply { topMargin = dp(6) }
+            })
+            val bot = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            }
+            bot.addView(TextView(this).apply {
+                text = state.fallbackSubtitle; textSize = 11f; setTextColor(accent); setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val next = state.upcoming.firstOrNull()
+            bot.addView(TextView(this).apply {
+                text = if (next != null) "Далее: ${next.subject}" else "Последний урок"
+                textSize = 11f; setTextColor(Color.parseColor("#B8FFFFFF"))
+            })
+            inner.addView(bot)
+            frame.addView(inner)
+            return frame
+        }
+
+        if (cfg.template == WidgetTemplate.SPLIT) {
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            top.addView(TextView(this).apply {
+                text = state?.dateLabel ?: "Расписание"; textSize = 11f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            top.addView(TextView(this).apply {
+                text = state?.fallbackSubtitle ?: ""; textSize = 10.5f; setTextColor(accent); setTypeface(null, Typeface.BOLD)
+            })
+            inner.addView(top)
+
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = roundedBg(Color.parseColor("#52000000"), 14f, Color.parseColor("#2BFFFFFF"))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(7) }
+            }
+            val todayNum = ScheduleEngine.weekdayNum(Calendar.getInstance())
+            val lessons = ScheduleEngine.sortedLessons(schedule, todayNum, cfg.onlyBefore15)
+            val activeIdx = state?.activeIndex ?: -1
+            val lTxt = lessons.take(4).mapIndexed { i, l ->
+                "${if (i == activeIdx) "▸ " else "${i + 1}. "}${l.subject}${if (l.room.isNotBlank()) " (${l.room})" else ""}"
+            }.joinToString("\n").ifEmpty { "Уроков нет" }
+            val rTxt = lessons.drop(4).take(4).mapIndexed { i, l ->
+                val ri = i + 4
+                "${if (ri == activeIdx) "▸ " else "${ri + 1}. "}${l.subject}${if (l.room.isNotBlank()) " (${l.room})" else ""}"
+            }.joinToString("\n")
+            box.addView(TextView(this).apply {
+                text = lTxt; textSize = 10.5f; setTextColor(Color.WHITE); setLineSpacing(dp(4).toFloat(), 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            })
+            box.addView(TextView(this).apply {
+                text = rTxt; textSize = 10.5f; setTextColor(Color.WHITE); setLineSpacing(dp(4).toFloat(), 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            })
+            inner.addView(box)
+            frame.addView(inner)
+            return frame
+        }
+
         // Default: Liquid Glass
         if (state != null) {
             val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -669,8 +755,8 @@ class MainActivity : AppCompatActivity() {
             }
         })
         apiGroup.addView(makeDivider())
-        apiGroup.addView(makeBadgeRow(iosOrange, "↗", "Получить бесплатный ключ", "AI Studio") {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
+        apiGroup.addView(makeBadgeRow(iosOrange, "?", "Инструкция: как получить ключ", "Бесплатно") {
+            showApiGuideDialog()
         })
         contentContainer.addView(apiGroup)
 
@@ -826,16 +912,49 @@ class MainActivity : AppCompatActivity() {
             }.setNegativeButton("Отмена", null).show()
     }
 
+    private fun showApiGuideDialog() {
+        val guideText = """
+Для распознавания расписания по фото используется официальный бесплатный API от Google AI Studio.
+Карту привязывать не нужно — ключ хранится только на вашем телефоне и никуда не передаётся.
+
+1. Нажмите «Открыть Google AI Studio» ниже (если сайт недоступен в вашем регионе, включите VPN на время получения ключа).
+2. Войдите в обычный Google-аккаунт.
+3. Нажмите «Create API key» и подтвердите создание проекта.
+4. Скопируйте ключ (начинается с AIza...) и вставьте его в «Свой API-ключ Gemini».
+
+Важно:
+• Полностью бесплатно (Google Free Tier, списаний нет).
+• Интернет и ключ нужны только при сканировании фото. Виджет и перемены работают офлайн.
+• Расписание можно заполнять и полностью вручную без ключа.
+        """.trimIndent()
+
+        AlertDialog.Builder(this)
+            .setTitle("Как получить бесплатный API-ключ")
+            .setMessage(guideText)
+            .setPositiveButton("Открыть Google AI Studio") { _, _ ->
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
+            }
+            .setNeutralButton("Ввести ключ") { _, _ -> showApiKeyDialog() }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
     private fun showApiKeyDialog() {
         val et = EditText(this).apply {
             hint = "AIza..."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(cfg.apiKey)
         }
-        AlertDialog.Builder(this).setTitle("Личный API-ключ Gemini").setMessage("Хранится только на твоём телефоне.").setView(et)
+        AlertDialog.Builder(this)
+            .setTitle("Личный API-ключ Gemini")
+            .setMessage("Официальный бесплатный ключ Google AI Studio. Хранится только локально на вашем устройстве.")
+            .setView(et)
             .setPositiveButton("Сохранить") { _, _ ->
                 cfg.apiKey = et.text.toString().trim(); Storage.saveConfig(this, cfg); renderAll()
-            }.setNegativeButton("Отмена", null).show()
+            }
+            .setNeutralButton("Инструкция") { _, _ -> showApiGuideDialog() }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun showImportDialog() {

@@ -183,6 +183,19 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             return bmp
         }
 
+        internal fun renderProgressBarBitmap(progressRatio: Float, accentColor: Int): Bitmap {
+            val w = 500
+            val h = 16
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 255, 255, 255) }
+            c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 8f, 8f, track)
+            val fillW = (w * progressRatio.coerceIn(0.06f, 1f))
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+            c.drawRoundRect(RectF(0f, 0f, fillW, h.toFloat()), 8f, 8f, fill)
+            return bmp
+        }
+
         fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
             val schedule = Storage.loadSchedule(context)
             val cfg = Storage.loadConfig(context)
@@ -297,6 +310,83 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
                 rv.setOnClickPendingIntent(R.id.photo_tap_area, openAppIntent(context))
                 rv.setOnClickPendingIntent(R.id.photo_btn_full, actionPendingIntent(context, ACTION_TOGGLE_FULL, 30))
+                manager.updateAppWidget(widgetId, rv)
+                return
+            }
+
+            // Шаблон 4: StandBy Focus (гигантское время, прогресс-бар и ничего лишнего)
+            if (cfg.template == WidgetTemplate.MINIMAL) {
+                val rv = RemoteViews(context.packageName, R.layout.widget_schedule_minimal)
+                rv.setImageViewBitmap(R.id.min_bg, bgBmp)
+
+                if (state != null) {
+                    rv.setTextViewText(R.id.min_status, state.header)
+                    rv.setTextColor(R.id.min_status, accentColor)
+                    if (state.lesson.room.isNotBlank()) {
+                        rv.setViewVisibility(R.id.min_room, View.VISIBLE)
+                        rv.setTextViewText(R.id.min_room, "каб. ${state.lesson.room}")
+                    } else {
+                        rv.setViewVisibility(R.id.min_room, View.GONE)
+                    }
+                    rv.setTextViewText(R.id.min_subject, state.lesson.subject.uppercase())
+                    rv.setTextViewText(R.id.min_time, state.timeDisplay)
+                    rv.setTextViewText(R.id.min_countdown, state.fallbackSubtitle)
+                    rv.setTextColor(R.id.min_countdown, accentColor)
+
+                    val minsLeft = state.targetEpochMs?.let { ((it - System.currentTimeMillis()) / 60000L).toInt().coerceAtLeast(0) } ?: 20
+                    val ratio = 1f - (minsLeft / 45f).coerceIn(0f, 0.94f)
+                    rv.setImageViewBitmap(R.id.min_progress_bar, renderProgressBarBitmap(ratio, accentColor))
+
+                    val next = state.upcoming.firstOrNull()
+                    rv.setTextViewText(
+                        R.id.min_next,
+                        if (next != null) "Далее: ${next.subject}${if (next.room.isNotBlank()) " (${next.room})" else ""}" else "Последний урок"
+                    )
+                }
+
+                rv.setOnClickPendingIntent(R.id.min_tap_area, openAppIntent(context))
+                manager.updateAppWidget(widgetId, rv)
+                return
+            }
+
+            // Шаблон 5: Весь день (2 колонки всех уроков прямо на рабочем столе)
+            if (cfg.template == WidgetTemplate.SPLIT) {
+                val rv = RemoteViews(context.packageName, R.layout.widget_schedule_split)
+                rv.setImageViewBitmap(R.id.split_bg, bgBmp)
+
+                val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, cfg.widgetDayOffset) }
+                val dayLessons = ScheduleEngine.sortedLessons(schedule, ScheduleEngine.weekdayNum(cal), cfg.onlyBefore15)
+                rv.setTextViewText(R.id.split_date, ScheduleEngine.formattedDate(cal))
+                rv.setTextViewText(R.id.split_status, state?.fallbackSubtitle ?: "")
+                rv.setTextColor(R.id.split_status, accentColor)
+
+                val activeIdx = if (cfg.widgetDayOffset == 0) state?.activeIndex ?: -1 else -1
+                if (dayLessons.isEmpty()) {
+                    rv.setTextViewText(R.id.split_col_left, "На этот день уроков нет")
+                    rv.setTextViewText(R.id.split_col_right, "")
+                } else {
+                    val leftTxt = dayLessons.take(4).mapIndexed { i, l ->
+                        val mark = if (i == activeIdx) "▸ " else "${i + 1}. "
+                        val r = if (l.room.isNotBlank()) " (${l.room})" else ""
+                        "$mark${l.subject}$r"
+                    }.joinToString("\n")
+                    val rightTxt = dayLessons.drop(4).take(4).mapIndexed { i, l ->
+                        val realIdx = i + 4
+                        val mark = if (realIdx == activeIdx) "▸ " else "${realIdx + 1}. "
+                        val r = if (l.room.isNotBlank()) " (${l.room})" else ""
+                        "$mark${l.subject}$r"
+                    }.joinToString("\n")
+                    rv.setTextViewText(R.id.split_col_left, leftTxt)
+                    rv.setTextViewText(R.id.split_col_right, rightTxt)
+                }
+
+                val navVis = if (cfg.minimalWidget) View.GONE else View.VISIBLE
+                rv.setViewVisibility(R.id.split_btn_prev, navVis)
+                rv.setViewVisibility(R.id.split_btn_next, navVis)
+
+                rv.setOnClickPendingIntent(R.id.split_tap_area, openAppIntent(context))
+                rv.setOnClickPendingIntent(R.id.split_btn_prev, actionPendingIntent(context, ACTION_PREV_DAY, 41))
+                rv.setOnClickPendingIntent(R.id.split_btn_next, actionPendingIntent(context, ACTION_NEXT_DAY, 42))
                 manager.updateAppWidget(widgetId, rv)
                 return
             }
