@@ -9,15 +9,20 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -33,7 +38,7 @@ import kotlinx.coroutines.launch
 class MainActivity : AppCompatActivity() {
 
     private lateinit var contentContainer: LinearLayout
-    private lateinit var tabButtons: List<Button>
+    private lateinit var tabBarContainer: LinearLayout
 
     private lateinit var schedule: ScheduleData
     private lateinit var cfg: AppConfig
@@ -41,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     private var selectedDay = 1
     private var isScanning = false
     private var pendingScanMode = "schedule"
+    private var previewFullSchedule = false
 
     private val cameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp: Bitmap? ->
         if (bmp != null) runGeminiScan(bmp, pendingScanMode)
@@ -61,7 +67,7 @@ class MainActivity : AppCompatActivity() {
                 cfg.style = "photo"
                 Storage.saveConfig(this, cfg)
                 toast("Размытое фото установлено на фон! ✅")
-                renderTab()
+                renderAll()
             }
         }
     }
@@ -72,7 +78,7 @@ class MainActivity : AppCompatActivity() {
             Storage.saveConfig(this, cfg)
             AodNotificationHelper.showOrUpdate(this)
             toast("Закреплено на экране блокировки (AOD) ✅")
-            renderTab()
+            renderAll()
         }
     }
 
@@ -83,10 +89,11 @@ class MainActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B0B10"))
+            setBackgroundColor(Color.parseColor("#0A0A0F"))
         }
 
         val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -95,42 +102,30 @@ class MainActivity : AppCompatActivity() {
         }
         contentContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(24))
+            setPadding(dp(16), dp(20), dp(16), dp(24))
         }
         scroll.addView(contentContainer)
         root.addView(scroll)
 
-        // Нижняя панель из 4 вкладок
-        val tabBar = LinearLayout(this).apply {
+        // Современная плавающая стеклянная панель вкладок
+        val navWrapper = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0A0A0F"))
+            setPadding(dp(12), dp(6), dp(12), dp(14))
+        }
+        tabBarContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#13131A"))
-            setPadding(dp(6), dp(8), dp(6), dp(12))
+            background = roundedBg(Color.parseColor("#161620"), 22f, Color.parseColor("#26FFFFFF"))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        val labels = listOf("✨ Главная", "📅 Уроки", "🚪 Кабинеты", "⚙️ Настройки")
-        tabButtons = labels.mapIndexed { idx, label ->
-            Button(this).apply {
-                text = label
-                textSize = 11.5f
-                isAllCaps = false
-                setBackgroundColor(Color.TRANSPARENT)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener {
-                    activeTab = idx
-                    renderTab()
-                }
-            }
-        }
-        tabButtons.forEach { tabBar.addView(it) }
-        root.addView(tabBar)
+        navWrapper.addView(tabBarContainer)
+        root.addView(navWrapper)
 
         setContentView(root)
-        renderTab()
+        renderAll()
     }
 
-    private fun renderTab() {
-        tabButtons.forEachIndexed { idx, btn ->
-            btn.setTextColor(if (idx == activeTab) cfg.accent.colorInt else Color.parseColor("#99FFFFFF"))
-        }
+    private fun renderAll() {
+        renderTabBar()
         contentContainer.removeAllViews()
         when (activeTab) {
             0 -> renderHomeTab()
@@ -140,30 +135,328 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderTabBar() {
+        tabBarContainer.removeAllViews()
+        val tabs = listOf(
+            "✨" to "Главная",
+            "📅" to "Уроки",
+            "🚪" to "Кабинеты",
+            "⚙️" to "Настройки"
+        )
+        val accent = cfg.accent.colorInt
+        tabs.forEachIndexed { idx, (icon, label) ->
+            val selected = idx == activeTab
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(7), dp(4), dp(7))
+                background = if (selected) {
+                    roundedBg(withAlpha(accent, 48), 16f, withAlpha(accent, 140))
+                } else {
+                    null
+                }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    activeTab = idx
+                    renderAll()
+                }
+            }
+            item.addView(TextView(this).apply {
+                text = icon
+                textSize = 15f
+                gravity = Gravity.CENTER
+            })
+            item.addView(TextView(this).apply {
+                text = label
+                textSize = 10.5f
+                gravity = Gravity.CENTER
+                setTextColor(if (selected) Color.WHITE else Color.parseColor("#8CFFFFFF"))
+                if (selected) setTypeface(null, Typeface.BOLD)
+            })
+            tabBarContainer.addView(item)
+        }
+    }
+
+    // ==================== ЖИВОЕ ГРАФИЧЕСКОЕ ПРЕВЬЮ ВИДЖЕТА ====================
+
+    private fun buildLiveWidgetPreview(): View {
+        val accent = cfg.accent.colorInt
+        val state = ScheduleEngine.computeState(schedule, cfg)
+        val bgBmp = ScheduleWidgetProvider.renderWidgetBackground(this, cfg)
+
+        val frame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(174)
+            ).apply { bottomMargin = dp(14) }
+        }
+
+        // Настоящий фон виджета (размытое фото / тёмное стекло / Glow)
+        val bgView = ImageView(this).apply {
+            setImageBitmap(bgBmp)
+            scaleType = ImageView.ScaleType.FIT_XY
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        frame.addView(bgView)
+
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        if (previewFullSchedule) {
+            val top = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            top.addView(makeChip("← Назад", active = true) {
+                previewFullSchedule = false
+                renderAll()
+            })
+            val dayName = state?.dateLabel ?: "Расписание"
+            top.addView(TextView(this).apply {
+                text = "  $dayName"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                setTypeface(null, Typeface.BOLD)
+            })
+            inner.addView(top)
+
+            val listBox = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = roundedBg(Color.parseColor("#55000000"), 14f, Color.parseColor("#35FFFFFF"))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                ).apply { topMargin = dp(8) }
+            }
+            val todayNum = ScheduleEngine.weekdayNum(java.util.Calendar.getInstance())
+            val lessons = ScheduleEngine.sortedLessons(schedule, todayNum, cfg.onlyBefore15)
+            val leftTxt = lessons.take(4).mapIndexed { i, l ->
+                "${i + 1}. ${l.subject}${if (l.room.isNotBlank()) " (${l.room})" else ""}"
+            }.joinToString("\n").ifEmpty { "Уроков нет" }
+            val rightTxt = lessons.drop(4).take(4).mapIndexed { i, l ->
+                "${i + 5}. ${l.subject}${if (l.room.isNotBlank()) " (${l.room})" else ""}"
+            }.joinToString("\n")
+
+            listBox.addView(TextView(this).apply {
+                text = leftTxt
+                textSize = 10.5f
+                setTextColor(Color.WHITE)
+                setLineSpacing(dp(3).toFloat(), 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            })
+            listBox.addView(TextView(this).apply {
+                text = rightTxt
+                textSize = 10.5f
+                setTextColor(Color.WHITE)
+                setLineSpacing(dp(3).toFloat(), 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            })
+            inner.addView(listBox)
+        } else if (state != null) {
+            // Верхняя строка: статус + дата
+            val top = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            top.addView(TextView(this).apply {
+                text = state.header
+                textSize = 10.5f
+                setTextColor(accent)
+                setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            top.addView(TextView(this).apply {
+                text = state.dateLabel
+                textSize = 10f
+                setTextColor(Color.parseColor("#E6FFFFFF"))
+                setTypeface(null, Typeface.BOLD)
+            })
+            inner.addView(top)
+
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                ).apply { topMargin = dp(6) }
+            }
+
+            // Левая часть
+            val left = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                setPadding(0, 0, dp(8), 0)
+            }
+            val subjRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            subjRow.addView(TextView(this).apply {
+                text = ScheduleEngine.emojiForSubject(state.lesson.subject)
+                textSize = 17f
+                gravity = Gravity.CENTER
+                background = roundedBg(withAlpha(accent, 55), 10f, withAlpha(accent, 180))
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            })
+            val subjMeta = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), 0, 0, 0)
+            }
+            subjMeta.addView(TextView(this).apply {
+                text = state.lesson.subject.uppercase()
+                textSize = 13f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.WHITE)
+                setTypeface(null, Typeface.BOLD)
+            })
+            if (state.lesson.room.isNotBlank()) {
+                subjMeta.addView(TextView(this).apply {
+                    text = "каб. ${state.lesson.room}"
+                    textSize = 9.5f
+                    setTextColor(Color.WHITE)
+                    setTypeface(null, Typeface.BOLD)
+                    background = roundedBg(withAlpha(accent, 65), 99f, withAlpha(accent, 170))
+                    setPadding(dp(6), dp(1), dp(6), dp(1))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(2) }
+                })
+            }
+            subjRow.addView(subjMeta)
+            left.addView(subjRow)
+
+            left.addView(TextView(this).apply {
+                text = state.timeDisplay
+                textSize = 22f
+                setTextColor(Color.WHITE)
+                setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(6) }
+            })
+            left.addView(TextView(this).apply {
+                text = state.fallbackSubtitle
+                textSize = 11.5f
+                setTextColor(accent)
+                setTypeface(null, Typeface.BOLD)
+            })
+            val dots = buildString {
+                for (i in 0 until state.totalCount.coerceAtMost(9)) {
+                    append(if (i == state.activeIndex) "● " else if (i < state.activeIndex) "◉ " else "○ ")
+                }
+            }.trim()
+            left.addView(TextView(this).apply {
+                text = dots
+                textSize = 11f
+                setTextColor(accent)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
+            })
+            body.addView(left)
+
+            // Правая интерактивная карточка «ПОТОМ» (тап раскрывает всё расписание прямо в превью!)
+            val right = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg(Color.parseColor("#5C000000"), 14f, withAlpha(accent, 115))
+                setPadding(dp(9), dp(8), dp(9), dp(8))
+                layoutParams = LinearLayout.LayoutParams(dp(124), LinearLayout.LayoutParams.MATCH_PARENT)
+                setOnClickListener {
+                    previewFullSchedule = true
+                    renderAll()
+                }
+            }
+            right.addView(TextView(this).apply {
+                text = "ПОТОМ  ☰"
+                textSize = 9.5f
+                setTextColor(Color.parseColor("#E0FFFFFF"))
+                setTypeface(null, Typeface.BOLD)
+            })
+            if (state.upcoming.isEmpty()) {
+                right.addView(TextView(this).apply {
+                    text = "Последний урок на сегодня"
+                    textSize = 10.5f
+                    setTextColor(Color.parseColor("#D9FFFFFF"))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                })
+            } else {
+                state.upcoming.take(3).forEachIndexed { idx, u ->
+                    right.addView(TextView(this).apply {
+                        text = if (idx == 0) "▎${u.subject}" else u.subject
+                        textSize = if (idx == 0) 11f else 10f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setTextColor(Color.WHITE)
+                        setTypeface(null, if (idx == 0) Typeface.BOLD else Typeface.NORMAL)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(if (idx == 0) 4 else 3) }
+                    })
+                    right.addView(TextView(this).apply {
+                        text = if (u.room.isNotBlank()) "${u.start} · каб. ${u.room}" else u.start
+                        textSize = 9.5f
+                        maxLines = 1
+                        setTextColor(if (idx == 0) accent else Color.parseColor("#CCFFFFFF"))
+                        setTypeface(null, Typeface.BOLD)
+                    })
+                }
+            }
+            body.addView(right)
+            inner.addView(body)
+        }
+
+        frame.addView(inner)
+        return frame
+    }
+
     // ==================== TAB 0: ГЛАВНАЯ ====================
 
     private fun renderHomeTab() {
-        addTitle("GlassSchedule")
-
-        // Живая карточка текущего состояния
-        val state = ScheduleEngine.computeState(schedule, cfg)
-        val previewCard = makeCard(borderColor = cfg.accent.colorInt).apply {
-            if (state != null) {
-                addView(makeLabel(state.header, 11f, cfg.accent.colorInt, bold = true))
-                val room = if (state.lesson.room.isNotBlank()) " · каб. ${state.lesson.room}" else ""
-                addView(makeLabel("${ScheduleEngine.emojiForSubject(state.lesson.subject)} ${state.lesson.subject.uppercase()}$room", 16f, Color.WHITE, bold = true, topMargin = 4))
-                addView(makeLabel(state.timeDisplay, 24f, Color.WHITE, bold = true, topMargin = 4))
-                addView(makeLabel("${state.fallbackSubtitle}  •  ${state.dateLabel}", 12.5f, Color.parseColor("#CCFFFFFF"), topMargin = 2))
-                val next = state.upcoming.firstOrNull()
-                if (next != null) {
-                    val nr = if (next.room.isNotBlank()) " · каб. ${next.room}" else ""
-                    addView(makeLabel("Потом: ${next.subject} (${next.start}$nr)", 12f, cfg.accent.colorInt, bold = true, topMargin = 8))
-                }
-            } else {
-                addView(makeLabel("Нет уроков — сфоткай расписание или добавь вручную", 14f, Color.WHITE))
-            }
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
         }
-        contentContainer.addView(previewCard)
+        headerRow.addView(TextView(this).apply {
+            text = "GlassSchedule"
+            textSize = 25f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (cfg.userName.isNotBlank()) {
+            headerRow.addView(TextView(this).apply {
+                text = "${cfg.userName}${if (cfg.userClass.isNotBlank()) " · ${cfg.userClass}" else ""}"
+                textSize = 11.5f
+                setTextColor(Color.WHITE)
+                background = roundedBg(withAlpha(cfg.accent.colorInt, 45), 99f, withAlpha(cfg.accent.colorInt, 140))
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+            })
+        }
+        contentContainer.addView(headerRow)
+
+        // Живой предпросмотр самого виджета (с фото, Glow и кликабельной карточкой ПОТОМ!)
+        contentContainer.addView(buildLiveWidgetPreview())
 
         // Кнопка Always-On Display / Экран блокировки
         addActionButton(
@@ -175,7 +468,7 @@ class MainActivity : AppCompatActivity() {
                 Storage.saveConfig(this, cfg)
                 AodNotificationHelper.cancel(this)
                 toast("Убрано с экрана блокировки")
-                renderTab()
+                renderAll()
             } else {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -186,25 +479,40 @@ class MainActivity : AppCompatActivity() {
                     Storage.saveConfig(this, cfg)
                     AodNotificationHelper.showOrUpdate(this)
                     toast("Закреплено на экране блокировки (AOD) ✅")
-                    renderTab()
+                    renderAll()
                 }
             }
         }
 
-        // ИИ-сканер расписания по фото
+        // ИИ-сканер расписания по фото (2 кнопки в ряд + звонки)
         val scanCard = makeCard()
-        scanCard.addView(makeLabel("📸 ИИ-сканер расписания (Gemini)", 14f, Color.WHITE, bold = true))
+        scanCard.addView(makeLabel("📸 ИИ-сканер расписания (Gemini)", 14.5f, Color.WHITE, bold = true))
         if (isScanning) {
             scanCard.addView(makeLabel("Распознаю расписание по фото, подожди 3–5 сек...", 13f, cfg.accent.colorInt, topMargin = 8))
         } else {
-            scanCard.addView(makeButton("📷 Сфоткать расписание") {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            }
+            val bCam = makeGridButton("📷 Сфоткать") {
                 pendingScanMode = "schedule"
                 cameraLauncher.launch(null)
-            })
-            scanCard.addView(makeButton("🖼 Выбрать фото из галереи") {
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
+            }
+            val bGal = makeGridButton("🖼 Из галереи") {
                 pendingScanMode = "schedule"
                 galleryScanLauncher.launch("image/*")
-            })
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+            }
+            row.addView(bCam)
+            row.addView(bGal)
+            scanCard.addView(row)
+
             scanCard.addView(makeButton("⏰ Сфоткать звонки отдельно") {
                 pendingScanMode = "bells"
                 cameraLauncher.launch(null)
@@ -212,16 +520,17 @@ class MainActivity : AppCompatActivity() {
         }
         contentContainer.addView(scanCard)
 
-        // Фильтр до 15:00
+        // Быстрый фильтр до 15:00
         val filterCard = makeCard()
         val sw = Switch(this).apply {
-            text = "Только уроки до 15:00 (скрывать внеурочки)"
+            text = "Только уроки до 15:00 (скрыть внеурочки)"
+            textSize = 13.5f
             setTextColor(Color.WHITE)
             isChecked = cfg.onlyBefore15
             setOnCheckedChangeListener { _, checked ->
                 cfg.onlyBefore15 = checked
                 Storage.saveConfig(this@MainActivity, cfg)
-                renderTab()
+                renderAll()
             }
         }
         filterCard.addView(sw)
@@ -233,24 +542,28 @@ class MainActivity : AppCompatActivity() {
     private fun renderScheduleTab() {
         addTitle(if (cfg.onlyBefore15) "Расписание (до 15:00)" else "Итоговое расписание")
 
-        // Переключатель дней Пн–Сб
         val dayRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(12))
         }
         for (d in 1..6) {
+            val active = d == selectedDay
             val b = Button(this).apply {
                 text = ScheduleEngine.shortDays[d]
                 textSize = 11.5f
                 isAllCaps = false
                 setTextColor(Color.WHITE)
-                background = roundedBg(if (d == selectedDay) cfg.accent.colorInt else Color.parseColor("#1D1D26"), 10f)
-                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-                    marginEnd = if (d < 6) dp(4) else 0
+                background = roundedBg(
+                    if (active) cfg.accent.colorInt else Color.parseColor("#181822"),
+                    12f,
+                    if (active) cfg.accent.colorInt else Color.parseColor("#24FFFFFF")
+                )
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                    marginEnd = if (d < 6) dp(5) else 0
                 }
                 setOnClickListener {
                     selectedDay = d
-                    renderTab()
+                    renderAll()
                 }
             }
             dayRow.addView(b)
@@ -265,9 +578,36 @@ class MainActivity : AppCompatActivity() {
         } else {
             lessons.forEachIndexed { i, lesson ->
                 val card = makeCard()
-                val roomStr = if (lesson.room.isNotBlank()) " · каб. ${lesson.room}" else " · без каб."
-                card.addView(makeLabel("${i + 1}. ${lesson.subject}", 15f, Color.WHITE, bold = true))
-                card.addView(makeLabel("${lesson.start} – ${lesson.end}$roomStr", 12.5f, cfg.accent.colorInt, topMargin = 2))
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                row.addView(TextView(this).apply {
+                    text = ScheduleEngine.emojiForSubject(lesson.subject)
+                    textSize = 18f
+                    gravity = Gravity.CENTER
+                    background = roundedBg(withAlpha(cfg.accent.colorInt, 38), 10f)
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+                })
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                col.addView(makeLabel("${i + 1}. ${lesson.subject}", 14.5f, Color.WHITE, bold = true))
+                col.addView(makeLabel("${lesson.start} – ${lesson.end}", 12f, Color.parseColor("#99FFFFFF"), topMargin = 2))
+                row.addView(col)
+
+                if (lesson.room.isNotBlank()) {
+                    row.addView(TextView(this).apply {
+                        text = "каб. ${lesson.room}"
+                        textSize = 11f
+                        setTextColor(Color.WHITE)
+                        setTypeface(null, Typeface.BOLD)
+                        background = roundedBg(withAlpha(cfg.accent.colorInt, 50), 99f, withAlpha(cfg.accent.colorInt, 150))
+                        setPadding(dp(9), dp(4), dp(9), dp(4))
+                    })
+                }
+                card.addView(row)
                 card.setOnClickListener { showEditLessonDialog(selectedDay, lesson) }
                 contentContainer.addView(card)
             }
@@ -283,9 +623,8 @@ class MainActivity : AppCompatActivity() {
     private fun renderRoomsAndBellsTab() {
         addTitle("Кабинеты и звонки")
 
-        // 1. Быстрая расстановка кабинетов по предметам
         val roomCard = makeCard()
-        roomCard.addView(makeLabel("🚪 Кабинеты по предметам (на всю неделю)", 14f, Color.WHITE, bold = true))
+        roomCard.addView(makeLabel("🚪 Кабинеты по предметам (на всю неделю)", 14.5f, Color.WHITE, bold = true))
         val map = linkedMapOf<String, String>()
         for (d in 1..6) {
             for (l in schedule.days[d].orEmpty()) {
@@ -297,15 +636,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         for ((subj, room) in map.toSortedMap()) {
-            roomCard.addView(makeButton("$subj  —  ${if (room.isBlank()) "указать каб." else "каб. $room"}") {
+            roomCard.addView(makeButton("$subj   —   ${if (room.isBlank()) "указать каб." else "каб. $room"}") {
                 showRoomBySubjectDialog(subj, room)
             })
         }
         contentContainer.addView(roomCard)
 
-        // 2. Звонки вручную
         val bellsCard = makeCard()
-        bellsCard.addView(makeLabel("⏰ Расписание звонков (нажми, чтобы изменить)", 14f, Color.WHITE, bold = true))
+        bellsCard.addView(makeLabel("⏰ Расписание звонков (нажми, чтобы изменить)", 14.5f, Color.WHITE, bold = true))
         schedule.bells.forEachIndexed { idx, bell ->
             bellsCard.addView(makeButton("${idx + 1}-й урок:   ${bell.start} – ${bell.end}") {
                 showEditBellDialog(idx)
@@ -314,34 +652,101 @@ class MainActivity : AppCompatActivity() {
         bellsCard.addView(makeButton("+ Добавить звонок") {
             schedule.bells.add(BellSlot("16:00", "16:45"))
             Storage.saveSchedule(this, schedule)
-            renderTab()
+            renderAll()
         })
         contentContainer.addView(bellsCard)
     }
 
-    // ==================== TAB 3: НАСТРОЙКИ, ФОН, GLOW, API, ОБМЕН ====================
+    // ==================== TAB 3: НАСТРОЙКИ, ФОН, ЦВЕТНЫЕ КРУЖОЧКИ GLOW, API, ОБМЕН ====================
 
     private fun renderSettingsTab() {
         addTitle("Настройки")
 
-        // Профиль
+        // 1. Дизайн, размытое фото, стиль и цветные кружочки Glow
+        val designCard = makeCard()
+        designCard.addView(makeLabel("🎨 Стиль фона виджета", 14.5f, Color.WHITE, bold = true))
+
+        val styleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val styles = listOf("photo" to "🌌 Фото", "dark" to "🌑 Тёмный", "clear" to "🫧 Glass")
+        styles.forEach { (key, label) ->
+            styleRow.addView(makeChip(label, active = cfg.style == key) {
+                cfg.style = key
+                Storage.saveConfig(this, cfg)
+                renderAll()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) }
+            })
+        }
+        designCard.addView(styleRow)
+        designCard.addView(makeButton("🖼 Выбрать своё размытое фото из галереи") { bgPhotoLauncher.launch("image/*") })
+
+        // Цветные кружочки Glow (тап сразу перекрашивает всё!)
+        designCard.addView(makeLabel("🌈 Цвет Glow (${cfg.accent.title})", 13.5f, Color.WHITE, bold = true, topMargin = 14))
+        val colorScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (preset in AccentPreset.entries) {
+            val selected = preset == cfg.accent
+            val dot = View(this).apply {
+                background = roundedBg(
+                    preset.colorInt,
+                    99f,
+                    if (selected) Color.WHITE else Color.parseColor("#33FFFFFF")
+                ).apply {
+                    if (selected) setStroke(dp(3), Color.WHITE)
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+                setOnClickListener {
+                    cfg.accent = preset
+                    Storage.saveConfig(this@MainActivity, cfg)
+                    renderAll()
+                }
+            }
+            colorRow.addView(dot)
+        }
+        colorScroll.addView(colorRow)
+        designCard.addView(colorScroll)
+
+        // Сегментный переключатель уровня Glow
+        designCard.addView(makeLabel("✨ Уровень Glow", 13.5f, Color.WHITE, bold = true, topMargin = 14))
+        val glowRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        for (lvl in GlowLevel.entries) {
+            glowRow.addView(makeChip(lvl.title, active = cfg.glowLevel == lvl) {
+                cfg.glowLevel = lvl
+                Storage.saveConfig(this, cfg)
+                renderAll()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(5) }
+            })
+        }
+        designCard.addView(glowRow)
+        contentContainer.addView(designCard)
+
+        // 2. Профиль ученика
         val profCard = makeCard()
         val profTitle = if (cfg.userName.isBlank()) "👤 Профиль (не указан)" else "👤 ${cfg.userName} · ${cfg.userClass}"
         profCard.addView(makeLabel(profTitle, 14.5f, Color.WHITE, bold = true))
         profCard.addView(makeButton("Настроить имя и класс") { showProfileDialog() })
         contentContainer.addView(profCard)
 
-        // Дизайн, размытое фото, цвет и уровень Glow
-        val designCard = makeCard()
-        designCard.addView(makeLabel("🎨 Дизайн, фото и Glow", 14.5f, Color.WHITE, bold = true))
-        designCard.addView(makeLabel("Фон: ${cfg.style} · Цвет: ${cfg.accent.title} · Glow: ${cfg.glowLevel.title}", 12f, Color.parseColor("#B0FFFFFF"), topMargin = 3))
-        designCard.addView(makeButton("🌌 Выбрать своё размытое фото на фон") { bgPhotoLauncher.launch("image/*") })
-        designCard.addView(makeButton("🫧 Сменить стиль (Фото / Тёмный / Liquid Glass)") { showStylePicker() })
-        designCard.addView(makeButton("🌈 Выбрать цвет подсветки (${cfg.accent.title})") { showColorPicker() })
-        designCard.addView(makeButton("✨ Уровень Glow (${cfg.glowLevel.title})") { showGlowPicker() })
-        contentContainer.addView(designCard)
-
-        // Свой бесплатный API-ключ Gemini
+        // 3. Свой бесплатный API-ключ Gemini
         val apiCard = makeCard()
         val keyStatus = if (cfg.apiKey.isBlank()) "не задан" else "настроен ✅"
         apiCard.addView(makeLabel("🔑 Свой API-ключ Gemini ($keyStatus)", 14.5f, Color.WHITE, bold = true))
@@ -357,7 +762,7 @@ class MainActivity : AppCompatActivity() {
         })
         contentContainer.addView(apiCard)
 
-        // Поделиться с другом (GLASS1:...)
+        // 4. Поделиться с другом (GLASS1:...)
         val shareCard = makeCard()
         shareCard.addView(makeLabel("📤 Поделиться виджетом и расписанием", 14.5f, Color.WHITE, bold = true))
         shareCard.addView(makeButton("Отправить всё (Дизайн + Расписание)") {
@@ -404,7 +809,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 list.sortBy { ScheduleEngine.toMinutes(it.start) ?: 0 }
                 Storage.saveSchedule(this, schedule)
-                renderTab()
+                renderAll()
             }
             .setNegativeButton("Отмена", null)
 
@@ -412,7 +817,7 @@ class MainActivity : AppCompatActivity() {
             builder.setNeutralButton("Удалить") { _, _ ->
                 list.removeAll { it.id == existing.id }
                 Storage.saveSchedule(this, schedule)
-                renderTab()
+                renderAll()
             }
         }
         builder.show()
@@ -432,7 +837,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 Storage.saveSchedule(this, schedule)
-                renderTab()
+                renderAll()
             }
             .setNegativeButton("Отмена", null)
             .show()
@@ -468,7 +873,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 Storage.saveSchedule(this, schedule)
-                renderTab()
+                renderAll()
             }
             .setNegativeButton("Отмена", null)
             .show()
@@ -490,7 +895,7 @@ class MainActivity : AppCompatActivity() {
                 cfg.userName = etName.text.toString().trim()
                 cfg.userClass = etClass.text.toString().trim()
                 Storage.saveConfig(this, cfg)
-                renderTab()
+                renderAll()
             }
             .setNegativeButton("Отмена", null)
             .show()
@@ -509,46 +914,9 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Сохранить") { _, _ ->
                 cfg.apiKey = et.text.toString().trim()
                 Storage.saveConfig(this, cfg)
-                renderTab()
+                renderAll()
             }
             .setNegativeButton("Отмена", null)
-            .show()
-    }
-
-    private fun showStylePicker() {
-        val items = arrayOf("🌌 Своё размытое фото", "🌑 Тёмное стекло", "🫧 Liquid Glass (прозрачный)")
-        val keys = arrayOf("photo", "dark", "clear")
-        AlertDialog.Builder(this)
-            .setTitle("Стиль фона виджета")
-            .setItems(items) { _, i ->
-                cfg.style = keys[i]
-                Storage.saveConfig(this, cfg)
-                renderTab()
-            }
-            .show()
-    }
-
-    private fun showColorPicker() {
-        val all = AccentPreset.entries
-        AlertDialog.Builder(this)
-            .setTitle("Цвет подсветки (Glow)")
-            .setItems(all.map { it.title }.toTypedArray()) { _, i ->
-                cfg.accent = all[i]
-                Storage.saveConfig(this, cfg)
-                renderTab()
-            }
-            .show()
-    }
-
-    private fun showGlowPicker() {
-        val all = GlowLevel.entries
-        AlertDialog.Builder(this)
-            .setTitle("Уровень Glow")
-            .setItems(all.map { it.title }.toTypedArray()) { _, i ->
-                cfg.glowLevel = all[i]
-                Storage.saveConfig(this, cfg)
-                renderTab()
-            }
             .show()
     }
 
@@ -573,7 +941,7 @@ class MainActivity : AppCompatActivity() {
                 if (obj.has("onlyBefore15")) cfg.onlyBefore15 = obj.optBoolean("onlyBefore15")
                 Storage.saveConfig(this, cfg)
                 toast("Пресет от «${obj.optString("author", "Друга")}» применён! ✅")
-                renderTab()
+                renderAll()
             }
             .setNegativeButton("Отмена", null)
             .show()
@@ -583,7 +951,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun runGeminiScan(bmp: Bitmap, mode: String) {
         isScanning = true
-        renderTab()
+        renderAll()
         lifecycleScope.launch {
             try {
                 val updated = GeminiScanner.scanPhoto(bmp, cfg.apiKey, mode, schedule)
@@ -595,7 +963,7 @@ class MainActivity : AppCompatActivity() {
                 toast("Ошибка: ${e.message}")
             } finally {
                 isScanning = false
-                renderTab()
+                renderAll()
             }
         }
     }
@@ -624,11 +992,11 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun makeCard(borderColor: Int = Color.parseColor("#24FFFFFF")): LinearLayout {
+    private fun makeCard(borderColor: Int = Color.parseColor("#22FFFFFF")): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(Color.parseColor("#14141C"), 16f, borderColor)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = roundedBg(Color.parseColor("#14141D"), 20f, borderColor)
+            setPadding(dp(15), dp(14), dp(15), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -641,11 +1009,39 @@ class MainActivity : AppCompatActivity() {
             this.text = text
             textSize = sizeSp
             setTextColor(color)
-            if (bold) setTypeface(null, android.graphics.Typeface.BOLD)
+            if (bold) setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { this.topMargin = dp(topMargin) }
+        }
+    }
+
+    private fun makeChip(text: String, active: Boolean, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            this.text = text
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            if (active) setTypeface(null, Typeface.BOLD)
+            background = roundedBg(
+                if (active) withAlpha(cfg.accent.colorInt, 65) else Color.parseColor("#1D1D28"),
+                12f,
+                if (active) cfg.accent.colorInt else Color.parseColor("#26FFFFFF")
+            )
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun makeGridButton(text: String, onClick: () -> Unit): Button {
+        return Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = roundedBg(Color.parseColor("#1F1F2B"), 13f, Color.parseColor("#26FFFFFF"))
+            setOnClickListener { onClick() }
         }
     }
 
@@ -656,8 +1052,8 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = roundedBg(Color.parseColor("#1E1E28"), 11f)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = roundedBg(Color.parseColor("#1C1C27"), 13f, Color.parseColor("#1EFFFFFF"))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -672,16 +1068,21 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             textSize = 13.5f
             setTextColor(Color.WHITE)
-            val fill = if (accent) Color.argb(65, Color.red(cfg.accent.colorInt), Color.green(cfg.accent.colorInt), Color.blue(cfg.accent.colorInt)) else Color.parseColor("#1E1E28")
+            setTypeface(null, Typeface.BOLD)
+            val fill = if (accent) withAlpha(cfg.accent.colorInt, 62) else Color.parseColor("#1E1E28")
             val stroke = if (accent) cfg.accent.colorInt else Color.parseColor("#2AFFFFFF")
-            background = roundedBg(fill, 14f, stroke)
+            background = roundedBg(fill, 15f, stroke)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(46)
+                dp(48)
             ).apply { bottomMargin = dp(12) }
             setOnClickListener { onClick() }
         }
         contentContainer.addView(btn)
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int {
+        return Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
     }
 
     private fun roundedBg(fill: Int, radiusDp: Float, strokeColor: Int = Color.TRANSPARENT): GradientDrawable {

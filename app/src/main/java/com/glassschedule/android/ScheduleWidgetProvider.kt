@@ -88,7 +88,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun renderWidgetBackground(context: Context, cfg: AppConfig): Bitmap {
+        internal fun renderWidgetBackground(context: Context, cfg: AppConfig): Bitmap {
             val w = 720
             val h = 340
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
